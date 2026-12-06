@@ -3,6 +3,7 @@ import { Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { duvarlar } from "../data/icerik";
+import { araDeger, type Durak } from "../kaydirmaYolu";
 import { scrollState } from "../scroll";
 
 /* ===================================================== kamera yolu
@@ -10,8 +11,6 @@ import { scrollState } from "../scroll";
    Sekiz niş iki tam tur boyunca spiral iner. Kamera her durakta o nişin
    tam karşısındadır; duraklar arasında hem döner hem alçalır.
 =================================================================== */
-
-type Durak = { aci: number; yuk: number; uzak: number; bakY: number };
 
 const DURAKLAR: Durak[] = [
   { aci: -40, yuk: 30, uzak: 88, bakY: 17 },              // giriş: bütün kule
@@ -24,27 +23,15 @@ const DURAKLAR: Durak[] = [
   { aci: 700, yuk: 10, uzak: 66, bakY: 14 },               // kapanış: geri çekil
 ];
 
-const yumusat = (t: number) => t * t * (3 - 2 * t);
-
-function araDeger(p: number) {
-  const n = DURAKLAR.length - 1;
-  const x = Math.min(Math.max(p, 0), 1) * n;
-  const i = Math.min(Math.floor(x), n - 1);
-  const t = yumusat(x - i);
-  const a = DURAKLAR[i], b = DURAKLAR[i + 1];
-  return {
-    aci: a.aci + (b.aci - a.aci) * t,
-    yuk: a.yuk + (b.yuk - a.yuk) * t,
-    uzak: a.uzak + (b.uzak - a.uzak) * t,
-    bakY: a.bakY + (b.bakY - a.bakY) * t,
-    derinlik: Math.min(Math.max(i === 0 ? t * 0.1 : (i - 1 + t) / 8, 0), 1),
-  };
-}
+/** Kameranın o anki konumu: durak numarası sayfadaki bölümlerden gelir. */
+const kameraDurumu = () => araDeger(scrollState.durak, DURAKLAR);
 
 /* ===================================================== kule + kitabeler */
 
 /** Niş yüzeyinin kuleden uzaklığı: tek sayılı nişler geniş yüzde. */
 const yuzey = (i: number) => (i % 2 === 0 ? 3.3 : 4.0);
+
+const LEVHA_YAZI = '600 74px "Fraunces", Georgia, serif';
 
 /** Niş üstündeki taş levhaya kazınmış ad. */
 function levhaDokusu(ad: string) {
@@ -60,13 +47,27 @@ function levhaDokusu(ad: string) {
     g.addColorStop(1, "rgba(0,0,0,0)");
     c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
   }
-  c.textAlign = "center"; c.textBaseline = "middle";
-  c.font = '600 74px "Fraunces", Georgia, serif';
-  c.fillStyle = "#f2e7cc"; c.fillText(ad, 702, 60);          // oyuğun ışıklı kenarı
-  c.fillStyle = "#463720"; c.fillText(ad, 700, 57);          // oyuğun gölgesi
+  // Taş zemini sakla: yazı tipi sonradan gelirse yazıyı onun üstüne yeniden kazırız.
+  const zemin = c.getImageData(0, 0, 1400, 112);
+  const kazi = () => {
+    c.putImageData(zemin, 0, 0);
+    c.textAlign = "center"; c.textBaseline = "middle";
+    c.font = LEVHA_YAZI;
+    c.fillStyle = "#f2e7cc"; c.fillText(ad, 702, 60);        // oyuğun ışıklı kenarı
+    c.fillStyle = "#463720"; c.fillText(ad, 700, 57);        // oyuğun gölgesi
+  };
+  kazi();
   const d = new THREE.CanvasTexture(cv);
   d.colorSpace = THREE.SRGBColorSpace;
   d.anisotropy = 8;
+  // Canvas yazı tipinin yüklenmesini beklemez: Fraunces 600 henüz inmediyse
+  // levha Georgia ile çizilir ve öyle kalır. Yüklenince yeniden kazı.
+  if (!document.fonts.check(LEVHA_YAZI)) {
+    document.fonts.load(LEVHA_YAZI).then(
+      () => { kazi(); d.needsUpdate = true; },
+      () => { /* yazı tipi yüklenemedi: Georgia ile kalır */ },
+    );
+  }
   return d;
 }
 
@@ -139,7 +140,7 @@ function Isiklar() {
   const renk = useRef(new THREE.Color());
 
   useFrame(({ clock }) => {
-    const d = araDeger(scrollState.progress);
+    const d = kameraDurumu();
     const k = d.derinlik;                       // 0 tepe, 1 dip
     const a = ((d.aci - 29) * Math.PI) / 180;
 
@@ -248,7 +249,7 @@ function Parcaciklar() {
   }, [kivV]);
 
   useFrame((_, delta) => {
-    const d = araDeger(scrollState.progress);
+    const d = kameraDurumu();
     const dt = Math.min(delta, 0.05);
 
     // Kulenin dönüşüyle sürüklenme
@@ -314,7 +315,7 @@ function Kamera() {
   const ilk = useRef(true);
 
   useFrame((_, delta) => {
-    const d = araDeger(scrollState.progress);
+    const d = kameraDurumu();
     const a = (d.aci * Math.PI) / 180;
     hedef.current.set(Math.sin(a) * d.uzak, d.yuk, Math.cos(a) * d.uzak);
     bak.current.set(0, d.bakY, 0);
@@ -342,7 +343,7 @@ function Atmosfer() {
   const g = useMemo(() => new THREE.Color(), []);
 
   useFrame(() => {
-    const k = araDeger(scrollState.progress).derinlik;
+    const k = kameraDurumu().derinlik;
     g.copy(ust).lerp(alt, k);
     sis.color.copy(g);
     sis.near = 26 - k * 10;
